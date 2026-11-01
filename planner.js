@@ -765,8 +765,21 @@
     const rv = chain ? { mats: chain.mats, coin: chain.cur === 1010 ? chain.coin : 0 } : null;
     const tie = (q) => (rv ? q.rvRate * Math.max(1, rv.coin) : q.coinPerHour);
     const least = Math.min(...items.map((x) => x.share));
-    let big = 10 * Math.max(1000, base.coinPerHour) / least;
-    const step1 = () => planCore(D, Object.assign({}, ui, { _orders: { items, big } }, rv ? { _rv: rv } : {}));
+    // `scale` is the coin (or the upgrade's worth in coin) below the board; `big` puts one smallest item at 10 x it.
+    // Step 1 stops within 0.01% of the scale, not of its own score: next to `big` the usual relative stop was ~7% of
+    // the coin, and among plans with the same board it kept whichever its search met first, so the coin came out by
+    // the solver's luck. Maxed RV 18: eight random seeds, the same board, 328,782 to 352,869 coin/h, all "proven";
+    // with this stop every seed gave 352,869. Maxed RV 15-22: same board, +0.4% to +5.1% coin (RV 19 376,927 ->
+    // 396,185), at most +10 s on the dev PC (RV 19 21 -> 31 s); RV 20 is no longer proven at the 4 s cap, with the
+    // same coin (2026-10-31, the user: "Fix it"; tests/orders.test.mjs, tests/orders.slow.mjs).
+    // The 1,000 floor is `big`'s only: under it the stop was looser than 0.01% (a 170.71-coin RV 2 layout stopped at
+    // 0.1 coin, review round 1); the stop is ordersStop's.
+    // Only where step 2 holds step 1's items. With the fastest upgrade ticked, step 2 holds step 1's share and picks
+    // the items itself, so step 1's tie-break never reaches the plan (and it is upgrades x their coin, not coin): the
+    // stop there gave the same plans and cost time, maxed RV 18 -> 19 14.4 s against 8.4 s (review round 2, Gemini).
+    let worth = base.coinPerHour, scale = Math.max(1000, worth);
+    let big = 10 * scale / least;
+    const step1 = () => planCore(D, Object.assign({}, ui, { _orders: rv ? { items, big } : { items, big, gap: ordersStop(worth) } }, rv ? { _rv: rv } : {}));
     let first = step1();
     // With the fastest upgrade ticked too, `base` is the upgrade plan, whose coin can be below what step 1 (no
     // upgrade in it) earns, and then coin could outweigh an order item (audit r1, Gemini). Not seen in the game's
@@ -775,7 +788,8 @@
     // It assumes no other plan loses more than that half (a setup file that prices Moonray Wheat at a million coin
     // can; audit r2, ChatGPT, accepted: the page offers no such price).
     if (first.status === "optimal" && tie(first) > least * big / 2) {
-      big = 10 * tie(first) / least;
+      worth = scale = tie(first);
+      big = 10 * scale / least;
       first = step1();
     }
     // Sharing allows more and forbids nothing, so a proven plan with it is never worse. A search cut by the time
@@ -804,6 +818,13 @@
     if (shares) p.shared = sharedIngredients(D, p);
     Object.assign(p, { orders: orderReport(D, p, pool, base) });
     return shares && p.capped ? unshared(p) : p;
+  }
+
+  // Orders step 1's stop, in coin: 0.01% of the coin below the board, as every other search stops (ordersPlan says why).
+  // A plan that earns nothing gets 0.01% of 1 coin, since a stop of 0 could never be reached; under 1 coin the plan
+  // keeps its own 0.01% (review round 2, Gemini: a 1-coin floor made 0.5 coin 0.02%).
+  function ordersStop(worth) {
+    return HIGHS_OPTIONS.mip_rel_gap * (worth > 0 ? worth : 1);
   }
 
   // The "Share at most" box: a whole number, or no limit when it is blank (or anything that is not a number).
@@ -1152,7 +1173,8 @@
   // the limit actually given: 4 s on the page's own thread, more where the page stays usable (the Worker sets
   // __highsTimeLimit = 30), so the "best found in N s" the player reads is the real N
   const timeLimit = () => (typeof globalThis !== "undefined" && globalThis.__highsTimeLimit) || HIGHS_OPTIONS.time_limit;
-  function solveHighs(obj, rows, b, ints, ones) {
+  // `stop`: options of one search's own, over the usual ones (orders step 1 stops within a coin-sized gap, ordersPlan)
+  function solveHighs(obj, rows, b, ints, ones, stop) {
     const num = (v) => String(+Number(v).toPrecision(15));
     const term = (v, j) => (v < 0 ? " - " : " + ") + num(Math.abs(v)) + " x" + j;
     const out = ["Maximize"];
@@ -1172,7 +1194,7 @@
     // globalThis.__highsTimeLimit: tests force the time cap with it (review 3 F1). Every search gets it whole: one 90 s
     // budget shared by a plan's searches (up to 12, 30 when they run out of time) left a later step and its fallback
     // 4 s each, which could end in "No plan" (review 2026-10-27, ChatGPT + Gemini; tests/waiting.test.mjs)
-    const opts = typeof globalThis !== "undefined" && globalThis.__highsTimeLimit ? Object.assign({}, HIGHS_OPTIONS, { time_limit: globalThis.__highsTimeLimit }) : HIGHS_OPTIONS;
+    const opts = Object.assign({}, HIGHS_OPTIONS, typeof globalThis !== "undefined" && globalThis.__highsTimeLimit ? { time_limit: globalThis.__highsTimeLimit } : {}, stop || {});
     try { r = HIGHS.solve(out.join("\n"), opts); } catch (e) { return null; }
     // HiGHS's presolve can call a feasible model infeasible: maxed RV 7 with the orders focus held 7 items step 1
     // had just planned, and all three passes came back "Infeasible", though step 1's own solution breaks none of
@@ -1791,7 +1813,9 @@
     const oVars = oItems.map((x, k) => oBase + k);
     const dVars = [...dOf.values()];               // r stays continuous: the rows above force it to 0 or 1
     const ints = [...yOf.values(), ...uOwn.values(), ...fOf.values(), ...sOf.values(), ...devInts, ...cropInts, ...(gen ? [gIdx] : []), ...hVars, ...oVars, ...dVars];
-    let res = HIGHS ? solveHighs(obj, rows, b, ints, [...uOwn.values(), ...fOf.values(), ...sOf.values(), ...hVars, ...oVars, ...dVars]) : null;
+    // orders step 1 stops within a gap in coin, not the usual relative one (ordersPlan says why)
+    const stop = ord && ord.gap != null ? { mip_rel_gap: 0, mip_abs_gap: ord.gap } : null;
+    let res = HIGHS ? solveHighs(obj, rows, b, ints, [...uOwn.values(), ...fOf.values(), ...sOf.values(), ...hVars, ...oVars, ...dVars], stop) : null;
     // HiGHS at its time cap with nothing found: say so. Falling back to the hand-written solver ran a
     // different model and once took 49 s (Fable review 2 #2). Only a missing/broken HiGHS falls back.
     if (res && res.status === "time_limit") {
@@ -2502,7 +2526,7 @@
       || jobLevels(b) - jobLevels(a) || a.n.localeCompare(b.n));
   }
 
-  const api = { coverage, coverFits, plan, fullTimeIngredient, rvLimits, maxRv, zoneRatio, wholeCounts, idealPersonality, alternatives, defaults, workPerMinute, recipeChoices, candidates, bestAbilityLevels, bestCase, idealRoster, roster, formLabel, parseJob, familyBest, released, rvChain, rvTime, orderPool, activeSeason, nextEdge, betterOrders, afterRetry, orderTaken, seedPrice, useSolver,
+  const api = { coverage, coverFits, plan, fullTimeIngredient, rvLimits, maxRv, zoneRatio, wholeCounts, idealPersonality, alternatives, defaults, workPerMinute, recipeChoices, candidates, bestAbilityLevels, bestCase, idealRoster, roster, formLabel, parseJob, familyBest, released, rvChain, rvTime, orderPool, activeSeason, nextEdge, betterOrders, afterRetry, ordersStop, orderTaken, seedPrice, useSolver,
     fewerRow, fewerStop, fewerLoss, fewerPick, FEWER_ROWS,
     lineMoney, rateFraction, solverName: () => (HIGHS ? "HiGHS" : "built-in"), solverTimeLimit: timeLimit };
   if (typeof module !== "undefined") module.exports = api; else root.Planner = api;

@@ -39,13 +39,19 @@ your browser. The website counts visits anonymously with [GoatCounter](https://w
 
 ## What's new
 
+**31 October 2026**
+
+- With "Plan to fill the most orders" ticked, the plan now picks, among the plans that fill the same orders, the one
+  that earns the most coin: up to 5% more at high RVs (RV 19 with everything built). Planning can take a few seconds
+  longer.
+- Offline copy: at RV 15, 18 and 20 with everything built and "Plan to fill the most orders" ticked, planning can take
+  longer than the offline copy waits. It then fills as many orders as the website, may earn a little less coin than it
+  (up to 0.7%), and says it had to stop searching. The website is not affected.
+
 **Season 2 (30 October 2026)**
 
 - Season 2 is in: RV 21 and 22 with their new crops and benches; seeds paid in the season's currency (Weird Jelly
   Beans); season recipes offered only while their season runs; China-only items left out; Jabster is out.
-- Offline copy: at RV 18 with everything built and "Plan to fill the most orders" ticked, planning can now take longer
-  than the offline copy waits, because of the new Pearl Powder recipe. It then fills the same orders, may earn a
-  little less coin (up to 0.3%) and says it had to stop searching. The website is not affected.
 
 **October 2026**
 

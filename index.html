@@ -1368,7 +1368,8 @@
       const by = new Map();                        // "Farmland|item" -> plots
       for (const l of p.lines) if (l.zone === zoneName(d)) {
         const k = l.facility + "|" + recipeOf(l.recipeId).out[0][0];
-        by.set(k, (by.get(k) || 0) + wholePlots.get(l));
+        // a plot's whole count, or a building's own (the Floral Windmill under a Sunlamp)
+        by.set(k, (by.get(k) || 0) + (l.benches != null ? l.benches : wholePlots.get(l)));
       }
       return [...by].map(([k, n]) => { const [f, i] = k.split("|"); return T("{0} {1} of {2}", n, N.fac(f), N.item(i)); }).join(", ");
     };

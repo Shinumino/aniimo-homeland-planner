@@ -15,8 +15,9 @@
   const AREA = 9;
   const PLOTS = ["Woodland", "Farmland"];
   // Pens with a climate recipe, all 5x5: Starfall Hammock (Star wants Cool -1), Tidewhisper Sandcastle (Pearl wants
-  // Warm +1) and Floral Windmill (Scales want light, and "forced": by the game's code it does not work without
-  // it). These three are every facility besides Farmland and Woodland with such a recipe (homeland_formula_data,
+  // Warm +1) and Floral Windmill (Scales want light, and "forced": it stops without it, by the game's code and in game,
+  // user 2026-11-01, so planner.js plans it under a Sunlamp and counts its room: the plan always holds this drawing's
+  // Windmill). These three are every facility besides Farmland and Woodland with such a recipe (homeland_formula_data,
   // build 3634150), and for each the climate applies to the pen's one operation, the Aniimo's own work. The
   // Windmill was missing here and the map kept it away from every device (user, 2026-10-10).
   // Exact packing (tools/pack-patterns.js): a 5x5 pen around a device takes exactly the room of one Woodland.
@@ -205,8 +206,9 @@
   }
 
   // Climate pens in the plan (the data's `temp` on the recipe the pen is set to): drawn inside the area of a
-  // device with exactly that temperature, where they work at full speed. Drawing only: the plan's numbers do not
-  // change (user, 2026-10-09: "only the layout, no change to coin/h or production").
+  // device with exactly that temperature, where they work at full speed. For the temperature pens this is drawing
+  // only: the plan's numbers do not change (user, 2026-10-09: "only the layout, no change to coin/h or production").
+  // The Floral Windmill is in the numbers too (planner.js, 2026-11-01).
   const SETTING_TEMP = { "Warm +1": 1, "Scorching +2": 2, "Cool -1": -1, "Cold -2": -2 };
   // does this device setting give the pen what its recipe asks for? Light comes from a Sunlamp only.
   const suits = (d, pen) => (pen.light ? d.facility === "Sunlamp" : SETTING_TEMP[d.setting] === pen.temp);

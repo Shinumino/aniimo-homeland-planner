@@ -376,6 +376,7 @@
       "Seu aparelho demorou para planejar esta configuração: este é o melhor plano encontrado em {0} s.",
     "error": "erro",
     "No plan with whole plots fits these Aniimo.": "Nenhum plano com lotes inteiros cabe nesses Aniimo.",
+    "{0} needs a {1}, so it is not in this plan.": "{0} precisa de uma {1}, por isso não está neste plano.",
     "No plan found within {0} s. Try fewer options or a smaller layout.": "Nenhum plano encontrado em {0} s. Tente menos opções ou um layout menor.",
     "The fastest upgrade could not be planned: this is the plan for the most coin.": "Não foi possível planejar a melhoria mais rápida: este é o plano para a maior renda.",
     "No Aniimo has {0} at level 4: planned at level 3.": "Nenhum Aniimo tem {0} no nível 4: planejado no nível 3.",
@@ -467,6 +468,7 @@
         const rules = [
           [/^No Aniimo has (.+) at level 4: planned at level 3\.$/, (m) => T("No Aniimo has {0} at level 4: planned at level 3.", m[1].split(", ").map((x) => N.ab(x)).join(", "))],
           [/^No plan found within (\d+) s\./, (m) => T("No plan found within {0} s. Try fewer options or a smaller layout.", m[1])],
+          [/^(.+) needs a (.+), so it is not in this plan\.$/, (m) => T("{0} needs a {1}, so it is not in this plan.", N.fac(m[1]), N.fac(m[2]))],
           [/^The fewest Aniimo was not found within (\d+) s:/, (m) => T("The fewest Aniimo was not found within {0} s: the table starts at this plan's own Aniimo.", m[1])],
           [/^No Aniimo left for production: cap - reserved - haulers is (.+)\.$/, (m) => T("No Aniimo left for production: cap - reserved - haulers is {0}.", m[1])],
           [/^(.+) level (\d+) needs (.+) level \d+: planning with level (\d+)\.$/, (m) => T("{0} level {1} needs {2} level {1}: planning with level {3}.", N.fac(m[1]), m[2], (pt() && pt().modules[m[3]]) || m[3], m[4])],

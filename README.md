@@ -39,6 +39,12 @@ your browser. The website counts visits anonymously with [GoatCounter](https://w
 
 ## What's new
 
+**1 November 2026**
+
+- The Floral Windmill needs a Sunlamp: without one it stops completely. The plan now places the Sunlamp, counts the
+  Aniimo that runs it and puts the Windmill under it on the Base layout. If you turn the devices off, the Windmill
+  leaves the plan and the page says why.
+
 **31 October 2026**
 
 - With "Plan to fill the most orders" ticked, the plan now picks, among the plans that fill the same orders, the one

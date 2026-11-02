@@ -275,11 +275,18 @@
   // area centred on it, plots on the 1-square grid: Heat Furnace (1x1) 8 Woodland / 24 Farmland = the user's
   // count; Cooling Unit (2x2) 8 / 24 (user counted 8 Woodland, 21 Farmland in their layout; 24 is the best
   // packing, the user's choice); Sunlamp (1x1) as the furnace. Sizes are the same at every level.
-  const COVER = { "Heat Furnace": { Farmland: 24, Woodland: 8 }, Sunlamp: { Farmland: 24, Woodland: 8 }, "Cooling Unit": { Farmland: 24, Woodland: 8 } };
+  // The Floral Windmill stops without light (its Scales recipes are forced; below, planOnce's columns), so it stands in
+  // a Sunlamp's area like a plot does: this is the only building off the land the planner puts in a device's area.
+  // tests/windmill.test.mjs goes red if the game ever forces anything else.
+  const LIGHT_PEN = "Floral Windmill";
+  const COVER = { "Heat Furnace": { Farmland: 24, Woodland: 8 }, Sunlamp: { Farmland: 24, Woodland: 8, [LIGHT_PEN]: 8 }, "Cooling Unit": { Farmland: 24, Woodland: 8 } };
   const OLD_COVER = { Farmland: 16, Woodland: 4 };
   // a number per device ({ "Heat Furnace": { Woodland: 8 } }), or one for every device as setups saved before
   // ({ Woodland: 5 }); the old guess in a saved setup means "the default", not a choice
   function coverage(inp, device, fac) {
+    // The Windmill's reach is not the player's to set: the page has no box for it, and a setup file with a key named
+    // after the facility read as reach 0, which took the Windmill out of the plan in silence (Fable gate, 2026-11-02).
+    if (fac === LIGHT_PEN) return (COVER[device] || {})[fac] || 0;
     const cv = (inp && inp.deviceCoverage) || {};
     const own = cv[device] && cv[device][fac];
     if (own != null && own !== "") return Math.max(0, Number(own) || 0);
@@ -298,11 +305,12 @@
   function packUnits(inp, device, fac) {             // u or v per plot of this facility
     const reach = coverage(inp, device, fac);
     if (!(reach > 0)) return null;
-    return fac === "Woodland" ? { u: 8 / reach, v: 0 } : fac === "Farmland" ? { u: 0, v: 24 / reach } : { u: 0, v: 24 / reach };
+    // a 5x5 pen takes exactly the room of one Woodland (exact packing, tools/pack-patterns.js; layout.js split)
+    return fac === "Farmland" ? { u: 0, v: 24 / reach } : { u: 8 / reach, v: 0 };
   }
-  function coverFits(inp, device, w, f, n) {
-    const W = packUnits(inp, device, "Woodland"), F = packUnits(inp, device, "Farmland");
-    const u = w ? (W ? w * W.u : Infinity) : 0, v = f ? (F ? f * F.v : Infinity) : 0;
+  function coverFits(inp, device, w, f, n, pens) {
+    const W = packUnits(inp, device, "Woodland"), F = packUnits(inp, device, "Farmland"), Pen = packUnits(inp, device, LIGHT_PEN);
+    const u = (w ? (W ? w * W.u : Infinity) : 0) + (pens ? (Pen ? pens * Pen.u : Infinity) : 0), v = f ? (F ? f * F.v : Infinity) : 0;
     return PACK.every(([a, b, c]) => a * u + b * v <= c * (n || 1) + 1e-9);
   }
 
@@ -507,7 +515,7 @@
     }
     if (!(minutes > 0)) return null;
     const perHour = 60 / minutes;
-    return { r, fac, zone: r.k === "production" ? zone : null, kind, minutes, perHour, workerHours, cropJobs, speed,
+    return { r, fac, zone: zone || null, kind, minutes, perHour, workerHours, cropJobs, speed,
              op: r.k === "production" ? null : mainOp(r) };
   }
 
@@ -1143,7 +1151,10 @@
     // re-opened them and placed a second Cooling Unit setting
     const fix = {};
     for (const d of result.devices) fix[d.facility + "|" + d.setting] = d.place;
-    const final = planOnce(D, Object.assign({}, userInputs, { _deviceFix: fix }));
+    // The built-in search does not branch on devices, so an upper bound alone let a device's count fall back to what its
+    // plots use: a Sunlamp over a Floral Windmill cost 0.125 of an Aniimo (Fable gate, 2026-11-02). There the last pass
+    // holds the count too; with HiGHS devices are whole numbers already (the note at _deviceMin in planOnce).
+    const final = planOnce(D, Object.assign({}, userInputs, { _deviceFix: fix }, HIGHS ? null : { _deviceMin: fix }));
     if (final.status === "optimal") return final;
     result.warnings = (result.warnings || []).concat("Could not find a plan with one recipe per bench; this plan shares benches between recipes.");
     return result;
@@ -1366,13 +1377,22 @@
           && (!inp._deviceFix || inp._deviceFix[d.fac + "|" + st.name])) zones.push({ name: d.fac + " (" + st.name + ")", fac: d.fac, setting: st.name, temp: st.temp, light: !!st.light, worker: st.worker, max });
       }
     }
+    // With devices off nothing can stand under a Sunlamp, and a Windmill the player owns would leave the plan without a
+    // word (user, 2026-11-01). Only here: left out for not being worth its Sunlamp is a plan like any other.
+    if (!inp.devices) for (const fac of new Set(available(D, inp).filter(({ r }) => r.k !== "production" && r.light && r.force).map((x) => x.fac)))
+      warnings.push(fac + " needs a Sunlamp, so it is not in this plan.");
     const cols = [];
     const needsEnv = (r) => r.temp != null || r.light;
     const coverOf = (fac, device) => coverage(inp, device, fac);
     for (const { r, fac } of available(D, inp)) {
       // a device only helps crops that ask for a temperature or light; others stay off device plots,
       // and a facility the devices cannot cover (coverage 0) only gets the no-device zone
-      const zs = r.k === "production" ? (needsEnv(r) ? zones.filter((z) => z === neutral || coverOf(fac, z.fac) > 0) : [neutral]) : [null];
+      // Off the land a recipe has no zone, except one that stops without light (the Floral Windmill's Scales, forced:
+      // HomelandEnvManager.updateOrnamentNormalWorkRatio sets its work to 0; user, in game, 2026-11-01: "it stops
+      // completely"). It runs under a Sunlamp or not at all: it had full speed with no device, and at RV 18 the plan
+      // counted its coin with no Sunlamp anywhere. Star and Pearl only ask for a temperature, not forced: they stay out.
+      const zs = r.k === "production" ? (needsEnv(r) ? zones.filter((z) => z === neutral || coverOf(fac, z.fac) > 0) : [neutral])
+        : r.light && r.force ? zones.filter((z) => z.light && coverOf(fac, z.fac) > 0) : [null];
       for (const z of zs) {
         // a device setting only for crops it speeds up (user, 2026-10-02: Cherry Blossom wants Warm +1; under
         // Scorching +2 it is 1 off, 80%, exactly as with no device, and the plan listed it there for nothing)
@@ -1434,7 +1454,8 @@
     const oneRecipe = inp.oneRecipePerBench !== false;
     // ... and so are locked facilities worked by Aniimo (Mines, Wells, pens): they cannot be time-shared, and in
     // time-share mode the table showed "Well 0" for 0.12 of a Well (audit 2026-10-02)
-    const whole = cols.map((c, j) => ((oneRecipe ? c.kind !== "crop" : c.kind === "electric" || c.kind === "dedicated") ? j : -1)).filter((j) => j >= 0);
+    // ... and so is a building under a device: it takes its whole room in the area however busy it is
+    const whole = cols.map((c, j) => ((oneRecipe ? c.kind !== "crop" : c.kind === "electric" || c.kind === "dedicated" || (c.kind !== "crop" && c.zone)) ? j : -1)).filter((j) => j >= 0);
     const yBase = zBase + nz, yOf = new Map(whole.map((j, k) => [j, yBase + k]));
     // Routing (user, 2026-09-28): once an ingredient is in storage "the Aniimo decide" where it goes, the
     // first one to arrive takes it. So an ingredient a set bench uses goes to that one bench recipe, all
@@ -1597,14 +1618,14 @@
       // three packing limits (PACK) instead of one straight line
       for (const [a, b2, cap] of PACK) {
         const pr = new Array(n).fill(0);
-        cols.forEach((c, j) => { if (c.zone === z) { const un = packUnits(inp, z.fac, c.fac); if (un) pr[j] = a * un.u + b2 * un.v; } });
+        cols.forEach((c, j) => { if (c.zone === z) { const un = packUnits(inp, z.fac, c.fac); if (un) pr[yOf.has(j) ? yOf.get(j) : j] = a * un.u + b2 * un.v; } });
         pr[zBase + k] = -cap;
         rows.push(pr); b.push(0);
       }
       // and a device has at least one plot under it: a tiny coin cost was not enough, the solver's tolerance
       // (~5 coin on 50,000) let a Heat Furnace stay over nothing (sweep, 2026-09-29)
       const some = new Array(n).fill(0);
-      cols.forEach((c, j) => { if (c.zone === z) some[j] = -1; });
+      cols.forEach((c, j) => { if (c.zone === z) some[yOf.has(j) ? yOf.get(j) : j] = -1; });
       some[zBase + k] = 1;
       rows.push(some); b.push(0);
     });
@@ -1615,9 +1636,9 @@
       row[zBase + k] = 1;
       rows.push(row); b.push(fixed);
     });
-    // whole devices: placed >= what an earlier pass rounded up to. Not in the final solve (_deviceFix is only
+    // whole devices: placed >= what an earlier pass rounded up to. Not in HiGHS's final solve (_deviceFix is only
     // an upper bound there, devices are whole numbers instead): forcing it kept a Heat Furnace with nothing
-    // under it at RV 12 (Fable review #2).
+    // under it at RV 12 (Fable review #2). The built-in search has no whole numbers for them, so its last pass does.
     zoneList.forEach((z, k) => {
       const min = (inp._deviceMin || {})[z.fac + "|" + z.setting];
       if (!min) return;
@@ -1905,7 +1926,7 @@
       // no more devices than their plots need (maxed RV 20: "2 Cooling Units" over 13 Farmland, one covers 16;
       // a tie under the solver's gap; audit 2026-10-02)
       let need = 1;                                // fewest devices whose packing holds what is under them
-      while (need < 1000 && !coverFits(inp, z.fac, under.Woodland || 0, under.Farmland || 0, need)) need++;
+      while (need < 1000 && !coverFits(inp, z.fac, under.Woodland || 0, under.Farmland || 0, need, Math.ceil((under[LIGHT_PEN] || 0) - 1e-6))) need++;
       const place = Math.min(Math.ceil(placed - 1e-6), need);
       return { facility: z.fac, setting: z.setting, count: Math.min(placed, place), place, worker: z.worker, max: z.max, under, crops, slow };
     }).filter((d) => d.count > 1e-6);
